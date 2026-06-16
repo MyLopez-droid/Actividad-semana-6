@@ -1,0 +1,90 @@
+import hashlib
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+from cryptography.hazmat.primitives import hashes
+from cryptography.exceptions import InvalidSignature
+
+# 1. PROTECCIÓN DE DATOS EN REPOSO: FUNCIÓN HASH (SHA-256)
+
+def generar_hash_registro(datos_financieros: str) -> str:
+    """Calcula el hash SHA-256 único para un registro de datos financieros."""
+    datos_bytes = datos_financieros.encode('utf-8')
+    hash_objeto = hashlib.sha256(datos_bytes)
+    return hash_objeto.hexdigest()
+
+# 2. PROTECCIÓN DE DATOS EN TRÁNSITO: FIRMA DIGITAL (RSA)
+
+def inicializar_sistema_claves():
+    """Genera un par de claves RSA seguras de 2048 bits para el banco."""
+    clave_privada = rsa.generate_private_key(
+        public_exponent=65537,
+        key_size=2048
+    )
+    clave_publica = clave_privada.public_key()
+    return clave_privada, clave_publica
+
+def firmar_transaccion(clave_privada, datos_transaccion: str) -> bytes:
+    """Firma digitalmente los datos utilizando la clave privada del emisor."""
+    datos_bytes = datos_transaccion.encode('utf-8')
+    firma = clave_privada.sign(
+        datos_bytes,
+        padding.PSS(
+            mgf=padding.MGF1(hashes.SHA256()),
+            salt_length=padding.PSS.MAX_LENGTH
+        ),
+        hashes.SHA256()
+    )
+    return firma
+
+def verificar_integridad_transaccion(clave_publica, datos_recibidos: str, firma: bytes) -> bool:
+    """Verifica si los datos fueron alterados comparando la firma con la clave pública."""
+    datos_bytes = datos_recibidos.encode('utf-8')
+    try:
+        clave_publica.verify(
+            firma,
+            datos_bytes,
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()),
+                salt_length=padding.PSS.MAX_LENGTH
+            ),
+            hashes.SHA256()
+        )
+        return True
+    except InvalidSignature:
+        return False
+
+# DEMOSTRACIÓN DE CASO DE USO: SIMULACIÓN DE OPERACIÓN BANCARIA
+
+if __name__ == "__main__":
+    print("--- INICIALIZANDO MÓDULO CRIPTOGRÁFICO DE STATE SAFE BANK ---\n")
+    
+    # Datos de ejemplo sensibles
+    registro_cliente = "Cuenta: 5049-2381-12 | Nombre: Carlos Restrepo | Saldo: $4,500.000 COP"
+    
+# 1. Prueba de Integridad en Reposo
+    hash_inicial = generar_hash_registro(registro_cliente)
+    print(f"[REPOSO] Datos originales: {registro_cliente}")
+    print(f"[REPOSO] Hash SHA-256 almacenado: {hash_inicial}\n")
+    
+# 2. Prueba de Firma Digital en Tránsito
+    print("[TRÁNSITO] Generando claves asimétricas RSA de 2048 bits...")
+    clave_privada_banco, clave_publica_banco = inicializar_sistema_claves()
+    
+    transaccion_api = "Transferencia ID: 99482 | Origen: 5049-2381-12 | Destino: 1002-394-00 | Monto: $1,200.000 COP"
+    print(f"[TRÁNSITO] Mensaje de salida: {transaccion_api}")
+    
+# Firmar el mensaje antes de enviarlo por la red
+    firma_digital = firmar_transaccion(clave_privada_banco, transaccion_api)
+    print(f"[TRÁNSITO] Firma digital generada con éxito (Longitud: {len(firma_digital)} bytes).\n")
+    
+# 3. Verificación (Canal Seguro sin Alteraciones)
+    print("--- ESCENARIO 1: Canal de transmisión íntegro ---")
+    es_valida = verificar_integridad_transaccion(clave_publica_banco, transaccion_api, firma_digital)
+    print(f"¿La firma de la transacción es válida? -> {es_valida} (Acción: Procesar pago)\n")
+    
+# 4. El Ataque (Un tercero altera el monto en el tránsito de la red)
+    print("--- ESCENARIO 2: Intento de inyección/modificación de datos ---")
+    transaccion_alterada = "Transferencia ID: 99482 | Origen: 5049-2381-12 | Destino: 1002-394-00 | Monto: $9,900.000 COP"
+    print(f"[ALERTA] Datos recibidos modificados: {transaccion_alterada}")
+    
+    es_valida_ataque = verificar_integridad_transaccion(clave_publica_banco, transaccion_alterada, firma_digital)
+    print(f"¿La firma de la transacción alterada es válida? -> {es_valida_ataque} (Acción: RECHAZAR Y BLOQUEAR)")
